@@ -7,8 +7,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_SRC = '/Users/cbj/Documents/code/douyin-downloader/data';
 const DATA_OUT = path.join(__dirname, '..', 'public', 'data', 'douyin-merged.json');
 const FILTER_KEYWORD = '谭思慧';
-const ACCOUNT_NAMES = ['帽子小孩', '谭思慧在这', 'CGT48'];
-const UNFILTERED_ACCOUNTS = new Set(ACCOUNT_NAMES.slice(0, 2));
+const UNFILTERED_ACCOUNTS = new Set(['maozimao', '谭思慧在这']);
+const ACCOUNT_NAMES = [...UNFILTERED_ACCOUNTS, 'CGT48', 'BEJ48', 'CKG48', 'GNZ48', 'SNH48'];
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
