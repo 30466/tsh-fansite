@@ -7,6 +7,7 @@ async function withRetry(fn, label = '请求', retries = 3) {
     try {
       return await fn()
     } catch (e) {
+      if (e.message === 'HTTP 478') throw e
       const isLast = i === retries - 1
       console.warn(`[${label}] 第${i + 1}次失败: ${e.message}${isLast ? '，已耗尽重试次数' : `，${retries - i - 1}秒后重试...`}`)
       if (isLast) throw e
@@ -77,6 +78,37 @@ export async function getRoomMap() {
   return roomMapPromise
 }
 
+async function readLiveResponse(res) {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  if (Number(data?.status) === 478) throw new Error('HTTP 478')
+  return data
+}
+
+// Live searches may ignore userId. Match the member locally on every page.
+export async function getCurrentLive(userId, signal) {
+  const seen = new Set()
+  let next = '0'
+  while (seen.size < 10 && !seen.has(next)) {
+    seen.add(next)
+    const response = await fetch('/pocketapi/getLiveList', {
+      method: 'POST',
+      headers: pocketHeaders(),
+      body: JSON.stringify({ debug: true, record: false, groupId: 0, next }),
+      signal
+    })
+    const data = await readLiveResponse(response)
+    const rows = data?.content?.liveList
+    if (data?.success === false || !Array.isArray(rows)) throw new Error('无法获取在播列表')
+    const match = rows.find(row => row.status === 2 && [1, 2].includes(row.liveType) &&
+      row.liveId && row.userInfo?.userId != null && String(row.userInfo.userId) === String(userId))
+    if (match) return match
+    next = String(data.content.next || '0')
+    if (!rows.length || next === '0' || next === '-1') return null
+  }
+  throw new Error('在播列表分页不完整')
+}
+
 export async function getLiveList(userId, next = '0') {
   return withRetry(async () => {
     const res = await fetch('/pocketapi/getLiveList', {
@@ -84,8 +116,7 @@ export async function getLiveList(userId, next = '0') {
       headers: pocketHeaders(),
       body: JSON.stringify({ userId, next, debug: true, record: true })
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return res.json()
+    return readLiveResponse(res)
   }, '录播列表')
 }
 
@@ -96,8 +127,7 @@ export async function getLiveOne(liveId) {
       headers: pocketHeaders(),
       body: JSON.stringify({ liveId: String(liveId) })
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return res.json()
+    return readLiveResponse(res)
   }, '录播详情')
 }
 

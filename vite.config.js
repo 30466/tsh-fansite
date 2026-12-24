@@ -52,6 +52,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      '/p48-live/': { target: 'http://127.0.0.1:3099', changeOrigin: true },
       '/upload.php': {
         target: 'http://localhost:8080',
         changeOrigin: true

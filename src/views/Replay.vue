@@ -1,22 +1,28 @@
 <template>
-  <div class="replay-page" :class="{ 'split-mode': currentReplay }">
+  <div class="replay-page" :class="{ 'split-mode': currentReplay || currentLive }">
     <!-- State A: Calendar -->
-    <template v-if="!currentReplay">
-      <ReplayCalendar @select-replay="onSelectReplay" />
+    <template v-if="!currentReplay && !currentLive">
+      <ReplayCalendar @select-live="openLive" @select-replay="onSelectReplay" />
     </template>
 
     <!-- State B: Split layout -->
     <template v-else>
-      <div class="split-container">
+      <div class="split-container" :class="{ 'live-open': currentLive, 'danmaku-open': activeTab === 'danmaku' }">
         <div class="player-area" :class="{ 'player-full': !showPanel }">
-          <ReplayPlayer
+          <LivePreview
+            v-if="currentLive"
+            :live-id="String(currentLive.liveId)"
+            :radio="currentLive.liveType === 2"
+            :rotation="rotation"
+            @orientation="autoAngle = $event"
+          />
+          <ReplayPlayer v-else
             :key="currentReplay?.liveId"
             ref="playerRef"
             :m3u8-url="replayDetail?.proxiedM3U8 || ''"
             :raw-m3u8-url="replayDetail?.m3u8Url || ''"
             :danmaku-url="replayDetail?.danmakuUrl || ''"
             :cover-url="replayDetail?.coverUrl || ''"
-            @ready="onPlayerReady"
             @duration="onPlayerDuration"
             @danmaku-error="onDanmakuError"
           />
@@ -24,27 +30,39 @@
             <el-button @click="backToCalendar" size="small" plain>
               <el-icon><ArrowLeft /></el-icon> 返回日历
             </el-button>
-            <span class="overlay-title">
+            <span v-if="currentLive" class="overlay-title">
+              谭思慧 · {{ currentLive.liveType === 2 ? '电台直播中' : '视频直播中' }}
+              <el-button v-if="currentLive.liveType !== 2" size="small" @click="rotation = ((rotation ?? autoAngle) + 90) % 360">旋转 90°</el-button>
+              <el-button v-if="rotation !== null" size="small" @click="rotation = null">自动</el-button>
+            </span>
+            <span v-else class="overlay-title">
               谭思慧 · {{ fmtDate(currentReplay.ctime) }} · {{ liveTypeLabel }} · {{ measuredDuration || currentReplay.duration || '--' }}
             </span>
           </div>
-          <div class="player-expand-btn" @click="showPanel = !showPanel">
+          <div v-if="!currentLive" class="player-expand-btn" @click="showPanel = !showPanel">
             {{ showPanel ? '收起右边分页 ▶' : '展开右边分页 ◀' }}
           </div>
         </div>
 
-        <div class="panel-area" v-show="panelVisible">
+        <div v-if="!currentLive" class="panel-area" v-show="panelVisible">
           <div class="panel-header">
             <el-tabs v-model="activeTab">
               <el-tab-pane label="录播信息" name="info" />
               <el-tab-pane label="批量剪切" name="clip" />
-              <el-tab-pane v-if="!isMobile" label="弹幕跟随" name="danmaku" />
+              <el-tab-pane label="弹幕" name="danmaku" />
             </el-tabs>
           </div>
           <div class="panel-body">
             <ReplayInfo v-show="activeTab==='info'" :info="replayDetail?.info" :cover-url="replayDetail?.coverUrl||''" :danmaku-url="replayDetail?.danmakuUrl||''" :m3u8-url="replayDetail?.m3u8Url||''" :cover-source-url="replayDetail?.coverSourceUrl||''" :danmaku-source-url="replayDetail?.danmakuSourceUrl||''" :player-duration="measuredDuration" />
             <P48ClipPanel v-show="activeTab==='clip'" :m3u8-url="replayDetail?.m3u8Url||''" member="谭思慧" :broadcast-time="formattedBroadcastTime" :danmaku-url="replayDetail?.danmakuUrl||''" />
-            <DanmakuTimeline v-show="activeTab==='danmaku'" :danmaku-data="playerDanmaku" :current-time="playerTime" @seek="onDanmakuSeek" />
+            <DanmakuTimeline
+              v-show="activeTab === 'danmaku'"
+              :key="currentReplay.liveId"
+              :visible="panelVisible && activeTab === 'danmaku'"
+              :danmaku-data="playerRef?.danmakuData"
+              :current-time="activeTab === 'danmaku' && panelVisible ? playerRef?.currentTime : 0"
+              @seek="onDanmakuSeek"
+            />
           </div>
         </div>
       </div>
@@ -53,6 +71,7 @@
 </template>
 
 <script setup>
+import LivePreview from '@/components/LivePreview.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -64,6 +83,7 @@ import P48ClipPanel from '@/components/P48ClipPanel.vue'
 import DanmakuTimeline from '@/components/DanmakuTimeline.vue'
 import { useReplayData } from '@/composables/useReplayData'
 import * as p48 from '@/api/pocket48'
+import { reportReplayError } from '@/utils/replayError'
 import { formatBeijingDateTime, formatBeijingTime } from '@/utils/time'
 
 const CACHE_KEY = 'replay_state'
@@ -73,6 +93,16 @@ const router = useRouter()
 const { replaysByDate } = useReplayData()
 
 const currentReplay = ref(null)
+const currentLive = ref(null)
+const rotation = ref(null)
+const autoAngle = ref(0)
+function openLive(live) {
+  activeTab.value = 'info'
+  rotation.value = null
+  autoAngle.value = 0
+  currentLive.value = live
+  router.replace({ query: { watching: live.liveId } })
+}
 const replayDetail = ref(null)
 const activeTab = ref('info')
 const formattedBroadcastTime = ref('')
@@ -86,12 +116,9 @@ const liveTypeLabel = computed(() => {
 })
 
 const playerRef = ref(null)
-const playerDanmaku = ref([])
-const playerTime = ref(0)
 const measuredDuration = ref('')
 
 function onPlayerDuration(dur) { measuredDuration.value = dur }
-let timeTimer = null
 
 function saveState() {
   try {
@@ -142,8 +169,6 @@ function formatBroadcastFilenameTime(ms) {
 }
 
 async function onSelectReplay(r, options = {}) {
-  playerDanmaku.value = []
-  playerTime.value = 0
   showPanel.value = true
   activeTab.value = 'info'
 
@@ -178,11 +203,12 @@ async function onSelectReplay(r, options = {}) {
     saveState()
     router.replace({ query: { live: merged.liveId } })
   } catch (e) {
-    ElMessage.error('获取录播详情失败: ' + e.message)
+    reportReplayError(e, '获取录播详情失败')
   }
 }
 
 function backToCalendar() {
+  currentLive.value = null
   currentReplay.value = null
   replayDetail.value = null
   clearState()
@@ -193,7 +219,6 @@ function onDanmakuSeek(time) {
   const p = playerRef.value
   if (p?.art) {
     p.art.currentTime = time
-    p.art.play()
   }
 }
 
@@ -217,23 +242,9 @@ async function onVisibilityChange() {
       if (!c.playStreamPath) { ElMessage.error('该录播无法播放'); return }
       await onSelectReplay({ liveId }, { prefetchedContent: c })
     } catch (e) {
-      ElMessage.error('重新加载录播失败: ' + e.message)
+      reportReplayError(e, '重新加载录播失败')
     }
   }
-}
-
-function onPlayerReady() { pollPlayerState() }
-
-function pollPlayerState() {
-  clearInterval(timeTimer)
-  timeTimer = setInterval(() => {
-    const p = playerRef.value
-    if (!p) return
-    if (p.danmakuData?.length) playerDanmaku.value = [...p.danmakuData]
-    if (p.art) {
-      try { playerTime.value = p.art.currentTime || 0 } catch {}
-    }
-  }, 250)
 }
 
 async function autoLoadFromURL() {
@@ -253,7 +264,7 @@ async function autoLoadFromURL() {
     }
     await onSelectReplay({ liveId: String(liveId) }, { prefetchedContent: c })
   } catch (e) {
-    ElMessage.error('加载录播失败: ' + e.message)
+    reportReplayError(e, '加载录播失败')
   }
 }
 
@@ -265,7 +276,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearInterval(timeTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('resize', onResize)
 })
@@ -313,6 +323,7 @@ function onResize() {
   padding-left: 16px;
 }
 
+.danmaku-open .panel-body { min-height: 0; overflow: hidden; }
 .panel-body {
   flex: 1;
   padding: 12px 16px 0;
@@ -378,6 +389,17 @@ function onResize() {
     height: 70vh;
     overflow: hidden;
   }
+
+  .split-mode .split-container.live-open { min-height: 0; }
+  .live-open .player-area { height: calc(100dvh - 10px); }
+
+  .split-mode .split-container.danmaku-open {
+    height: calc(100dvh - 10px);
+    min-height: 440px;
+  }
+
+  .danmaku-open .player-area { height: 45%; }
+  .danmaku-open .panel-area { min-height: 0; }
 
   .player-area .replay-player {
     min-height: 0 !important;

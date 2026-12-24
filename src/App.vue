@@ -91,7 +91,7 @@ import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import { ElConfigProvider } from 'element-plus'
 
 const route = useRoute()
-const isPlayerMode = computed(() => route.path === '/replay' && !!route.query.live)
+const isPlayerMode = computed(() => route.path === '/replay' && !!(route.query.live || route.query.watching))
 </script>
 
 <style>
@@ -209,9 +209,9 @@ body {
 }
 
 /* ── Player mode ── */
+.is-player-mode .election-business-wrapper { display: none; }
 @media (max-width: 768px) {
   .is-player-mode .nav-bar { display: none; }
-  .is-player-mode .election-business-wrapper { display: none; }
   .is-player-mode .main-container { margin-top: 10px; }
 }
 
